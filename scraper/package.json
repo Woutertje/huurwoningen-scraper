@@ -1,0 +1,10 @@
+{
+  "name": "huurwoningen-scraper",
+  "version": "1.0.0",
+  "description": "Dagelijkse scraper voor huurwoningen.in",
+  "main": "index.js",
+  "dependencies": {
+    "axios": "^1.7.0",
+    "cheerio": "^1.0.0"
+  }
+}

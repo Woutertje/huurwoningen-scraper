@@ -1,0 +1,18 @@
+[
+  {
+    "naam": "Voorbeeld Makelaars Groningen",
+    "aanbod_url": "https://www.voorbeeldmakelaar.nl/huurwoningen",
+    "stad": "Groningen",
+    "provincie": "Groningen",
+    "actief": false,
+    "selectors": {
+      "lijst": ".property-item, .woning-item, article.listing",
+      "url": "a",
+      "url_attribuut": "href",
+      "huurprijs": ".price, .huurprijs, [class*='price']",
+      "kamers": ".rooms, .kamers, [class*='room']",
+      "oppervlakte": ".size, .oppervlakte, [class*='size']",
+      "type": ".type, .woning-type"
+    }
+  }
+]
