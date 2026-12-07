@@ -4,12 +4,21 @@ on:
   schedule:
     # Elk uur op minuut 17 (spreiding t.o.v. andere jobs op het volle uur)
     - cron: "17 * * * *"
-  workflow_dispatch:  # Handmatig starten via GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: "Debug mode (toont HTML snippets bij lege selectors)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repo
@@ -28,5 +37,12 @@ jobs:
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-        run: node index.js
+          PROXY_URL: ${{ secrets.PROXY_URL }}
+          DEBUG: ${{ github.event.inputs.debug || 'false' }}
+          GITHUB_STEP_SUMMARY: ${{ runner.temp }}/step_summary.md
+        run: |
+          node index.js
+          if [ -f "${{ runner.temp }}/step_summary.md" ]; then
+            cat "${{ runner.temp }}/step_summary.md" >> $GITHUB_STEP_SUMMARY
+          fi
         working-directory: scraper

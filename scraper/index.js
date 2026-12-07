@@ -4,15 +4,49 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const { parsePriceCents } = require('./normalizer');
 const lokaalMakelaars = require('./makelaars.json');
+const fs = require('fs');
 
 const WEBHOOK_URL = process.env.WEBHOOK_URL;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+const PROXY_URL = process.env.PROXY_URL || null;   // optioneel: rotating proxy
+const DEBUG = process.env.DEBUG === 'true';
+const GITHUB_STEP_SUMMARY = process.env.GITHUB_STEP_SUMMARY || null;
 
 if (!WEBHOOK_URL || !WEBHOOK_SECRET) {
   console.error('WEBHOOK_URL en WEBHOOK_SECRET zijn verplicht');
   process.exit(1);
 }
 
+// --- Proxy configuratie ---
+let axiosConfig = {};
+if (PROXY_URL) {
+  try {
+    const u = new URL(PROXY_URL);
+    axiosConfig.proxy = {
+      protocol: u.protocol.replace(':', ''),
+      host: u.hostname,
+      port: parseInt(u.port, 10),
+    };
+    if (u.username) {
+      axiosConfig.proxy.auth = { username: u.username, password: u.password };
+    }
+    console.log(`[PROXY] Rotating proxy actief: ${u.protocol}//${u.hostname}:${u.port}`);
+  } catch (e) {
+    console.error(`[PROXY] Ongeldige PROXY_URL: ${e.message} — zonder proxy doorgaan`);
+  }
+} else {
+  console.log('[PROXY] Geen proxy ingesteld, directe verbinding');
+}
+
+// --- Logging helpers ---
+const runStats = [];   // wordt gebruikt voor GitHub Job Summary
+
+function logInfo(msg)  { console.log(`[INFO]  ${msg}`); }
+function logWarn(msg)  { console.log(`[WARN]  ${msg}`); }
+function logError(msg) { console.error(`[ERROR] ${msg}`); }
+function logDebug(msg) { if (DEBUG) console.log(`[DEBUG] ${msg}`); }
+
+// --- URL parsing voor 123Wonen ---
 function parseUrl123Wonen(href) {
   const match = href.match(/^\/huur\/([^/]+)\/([^/]+)\/(.+)$/);
   if (!match) return null;
@@ -23,10 +57,23 @@ function parseUrl123Wonen(href) {
   return { stad: stad.toLowerCase(), type, straat };
 }
 
+// --- Scrape een makelaar ---
 async function scrapeMakelaar(makelaar) {
   const woningen = [];
   const gezienUrls = new Set();
   const maxPaginas = makelaar.max_paginas || 1;
+  const stats = {
+    naam: makelaar.naam,
+    makelaar_id: makelaar.makelaar_id,
+    paginasGeprobeerd: 0,
+    paginasGelukt: 0,
+    gevonden: 0,
+    dubbelen: 0,
+    nieuw: 0,
+    meldingen: 0,
+    webhookFouten: 0,
+    fouten: [],
+  };
 
   for (let pagina = 1; pagina <= maxPaginas; pagina++) {
     let url;
@@ -38,20 +85,27 @@ async function scrapeMakelaar(makelaar) {
       break;
     }
 
-    console.log(`  Pagina ${pagina}: ${url}`);
+    stats.paginasGeprobeerd++;
+    logInfo(`${makelaar.naam} — pagina ${pagina}: ${url}`);
 
     let res;
     try {
       res = await axios.get(url, {
+        ...axiosConfig,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Accept-Language': 'nl-NL,nl;q=0.9',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Referer': 'https://www.google.nl/',
         },
-        timeout: 20000
+        timeout: 20000,
       });
+      stats.paginasGelukt++;
     } catch (err) {
-      console.error(`  Pagina ${pagina} mislukt: ${err.message}`);
+      const status = err.response?.status;
+      const msg = status ? `HTTP ${status}` : err.message;
+      logError(`${makelaar.naam} — pagina ${pagina} mislukt: ${msg}`);
+      stats.fouten.push(`Pagina ${pagina}: ${msg}`);
       break;
     }
 
@@ -59,6 +113,7 @@ async function scrapeMakelaar(makelaar) {
     const sel = makelaar.selectors || {};
     const lijstSelector = sel.lijst || 'a[href]';
     const gevondenOpPagina = new Set();
+    const dubbelen = new Set();
 
     $(lijstSelector).each((i, el) => {
       try {
@@ -70,7 +125,10 @@ async function scrapeMakelaar(makelaar) {
           href = href.startsWith('/') ? `${base.origin}${href}` : `${base.origin}/${href}`;
         }
 
-        if (gezienUrls.has(href)) return;
+        if (gezienUrls.has(href)) {
+          dubbelen.add(href);
+          return;
+        }
 
         if (makelaar.url_extractie) {
           const padMatch = href.match(/\/huur\/([^/]+)\/([^/]+)\/.+-\d+-\d+/);
@@ -99,7 +157,9 @@ async function scrapeMakelaar(makelaar) {
             if (stadMatch && stadMatch[1]) {
               stad = decodeURIComponent(stadMatch[1]).replace(/-/g, ' ').toLowerCase();
             }
-          } catch (e) {}
+          } catch (e) {
+            logWarn(`${makelaar.naam} — ongeldige stad_uit_url_regex: ${e.message}`);
+          }
         }
 
         stad = stad || 'onbekend';
@@ -115,71 +175,196 @@ async function scrapeMakelaar(makelaar) {
         gevondenOpPagina.add(href);
         gezienUrls.add(href);
         woningen.push(woning);
-      } catch (e) {}
+      } catch (e) {
+        logWarn(`${makelaar.naam} — fout bij verwerken element: ${e.message}`);
+      }
     });
 
-    console.log(`  Pagina ${pagina}: ${gevondenOpPagina.size} woningen`);
-    if (gevondenOpPagina.size === 0) { console.log('  Geen woningen op deze pagina, stoppen'); break; }
+    const aantalOpPagina = gevondenOpPagina.size;
+    stats.gevonden += aantalOpPagina;
+    stats.dubbelen += dubbelen.size;
+
+    logInfo(`${makelaar.naam} — pagina ${pagina}: ${aantalOpPagina} woningen gevonden, ${dubbelen.size} al gezien`);
+
+    if (aantalOpPagina === 0) {
+      logInfo(`${makelaar.naam} — geen woningen op pagina ${pagina}, stoppen`);
+      // Debug: toon snippet van de HTML voor diagnose
+      if (DEBUG) {
+        const html = res.data?.substring(0, 2000) || '';
+        logDebug(`${makelaar.naam} — HTML snippet (eerste 2000 tekens):\n${html}`);
+        logDebug(`${makelaar.naam} — Selector gebruikt: "${lijstSelector}"`);
+        const totaalLinks = $('a').length;
+        logDebug(`${makelaar.naam} — Totaal <a> tags op pagina: ${totaalLinks}`);
+      }
+      break;
+    }
+
     if (pagina < maxPaginas) await new Promise(r => setTimeout(r, 1500));
   }
 
-  console.log(`  ${makelaar.naam}: totaal ${woningen.length} unieke woningen`);
-  return woningen;
+  logInfo(`${makelaar.naam} — totaal ${woningen.length} unieke woningen`);
+  return { woningen, stats };
 }
 
-async function stuurNaarWebhook(makelaar, woningen) {
+// --- Stuur naar webhook ---
+async function stuurNaarWebhook(makelaar, woningen, stats) {
   const BATCH = 100;
-  let nieuwTotaal = 0;
-  let meldingen = 0;
 
   for (let i = 0; i < woningen.length; i += BATCH) {
     const batch = woningen.slice(i, i + BATCH);
+    const batchNr = Math.floor(i / BATCH) + 1;
     try {
       const payload = { woningen: batch };
       if (makelaar.makelaar_id) payload.makelaar_id = makelaar.makelaar_id;
 
+      logInfo(`${makelaar.naam} — webhook batch ${batchNr} (${batch.length} woningen) versturen...`);
+
       const res = await axios.post(WEBHOOK_URL, payload, {
         headers: { 'Content-Type': 'application/json', 'x-webhook-secret': WEBHOOK_SECRET },
-        timeout: 30000
+        timeout: 30000,
       });
 
       const data = res.data || {};
-      nieuwTotaal += data.nieuw || data.properties_created || 0;
-      meldingen += data.meldingen || data.notifications_sent || 0;
-      console.log(`  Batch ${Math.floor(i / BATCH) + 1}: nieuw=${data.nieuw ?? data.properties_created ?? '?'}, meldingen=${data.meldingen ?? data.notifications_sent ?? '?'}`);
+      const nieuw = data.nieuw ?? data.properties_created ?? 0;
+      const meldingen = data.meldingen ?? data.notifications_sent ?? 0;
+      stats.nieuw += nieuw;
+      stats.meldingen += meldingen;
+
+      logInfo(`${makelaar.naam} — batch ${batchNr} OK: nieuw=${nieuw}, meldingen=${meldingen}`);
+      logDebug(`${makelaar.naam} — webhook response: ${JSON.stringify(data)}`);
     } catch (err) {
       const status = err.response?.status;
-      const body = JSON.stringify(err.response?.data || {});
-      console.error(`  Webhook fout batch ${Math.floor(i / BATCH) + 1}: HTTP ${status} — ${body || err.message}`);
+      const body = err.response?.data ? JSON.stringify(err.response.data).substring(0, 300) : err.message;
+      const msg = `Webhook batch ${batchNr}: HTTP ${status ?? 'timeout'} — ${body}`;
+      logError(`${makelaar.naam} — ${msg}`);
+      stats.webhookFouten++;
+      stats.fouten.push(msg);
     }
     if (i + BATCH < woningen.length) await new Promise(r => setTimeout(r, 1000));
   }
-
-  return { nieuwTotaal, meldingen };
 }
 
+// --- GitHub Job Summary ---
+function schrijfJobSummary(runStart, allStats) {
+  if (!GITHUB_STEP_SUMMARY) return;
+
+  const duur = Math.round((Date.now() - runStart) / 1000);
+  const totaalGevonden = allStats.reduce((s, m) => s + m.gevonden, 0);
+  const totaalNieuw = allStats.reduce((s, m) => s + m.nieuw, 0);
+  const totaalMeldingen = allStats.reduce((s, m) => s + m.meldingen, 0);
+  const totaalFouten = allStats.reduce((s, m) => s + m.fouten.length, 0);
+
+  const proxyLabel = PROXY_URL ? '✅ Proxy actief' : '— Directe verbinding';
+
+  const rijen = allStats.map(m => {
+    const status = m.fouten.length > 0
+      ? (m.paginasGelukt === 0 ? '🔴 Fout' : '🟡 Deels')
+      : '🟢 OK';
+    const foutenHtml = m.fouten.length > 0
+      ? `<details><summary>${m.fouten.length} fout(en)</summary><pre>${m.fouten.join('\n')}</pre></details>`
+      : '';
+    return `<tr>
+      <td>${status}</td>
+      <td><b>${m.naam}</b></td>
+      <td align="right">${m.paginasGelukt}/${m.paginasGeprobeerd}</td>
+      <td align="right">${m.gevonden}</td>
+      <td align="right"><b>${m.nieuw}</b></td>
+      <td align="right">${m.meldingen}</td>
+      <td>${foutenHtml}</td>
+    </tr>`;
+  }).join('\n');
+
+  const html = `
+## Huurwoningen.in Scraper
+
+| | |
+|---|---|
+| **Tijdstip** | ${new Date().toISOString()} |
+| **Duur** | ${duur}s |
+| **Proxy** | ${proxyLabel} |
+| **Makelaars** | ${allStats.length} |
+
+### Resultaten per makelaar
+
+<table>
+<tr>
+  <th>Status</th>
+  <th>Makelaar</th>
+  <th>Pagina's</th>
+  <th>Gevonden</th>
+  <th>Nieuw</th>
+  <th>Meldingen</th>
+  <th>Fouten</th>
+</tr>
+${rijen}
+<tr style="border-top:2px solid #333">
+  <td colspan="2"><b>Totaal</b></td>
+  <td></td>
+  <td align="right"><b>${totaalGevonden}</b></td>
+  <td align="right"><b>${totaalNieuw}</b></td>
+  <td align="right"><b>${totaalMeldingen}</b></td>
+  <td>${totaalFouten > 0 ? `⚠️ ${totaalFouten} fouten` : '✅ Geen fouten'}</td>
+</tr>
+</table>
+`;
+
+  try {
+    fs.appendFileSync(GITHUB_STEP_SUMMARY, html + '\n');
+    logInfo('GitHub Job Summary geschreven');
+  } catch (e) {
+    logWarn(`Job Summary schrijven mislukt: ${e.message}`);
+  }
+}
+
+// --- Main ---
 async function main() {
-  console.log(`\n=== Huurwoningen.in scraper gestart: ${new Date().toISOString()} ===\n`);
+  const runStart = Date.now();
+  console.log(`\n=== Huurwoningen.in scraper gestart: ${new Date().toISOString()} ===`);
+  console.log(`=== Debug: ${DEBUG ? 'AAN' : 'UIT'} | Proxy: ${PROXY_URL ? 'AAN' : 'UIT'} ===\n`);
 
   const makelaars = lokaalMakelaars.filter(m => m.actief !== false);
-  if (makelaars.length === 0) { console.log('Geen actieve makelaars in makelaars.json. Klaar.'); return; }
+  if (makelaars.length === 0) {
+    logWarn('Geen actieve makelaars in makelaars.json. Klaar.');
+    return;
+  }
 
-  let totaalNieuw = 0;
-  let totaalMeldingen = 0;
+  logInfo(`${makelaars.length} actieve makelaars gevonden`);
+  const allStats = [];
 
   for (const makelaar of makelaars) {
-    console.log(`\nScrapen: ${makelaar.naam}`);
-    const woningen = await scrapeMakelaar(makelaar);
+    console.log(`\n--- Scrapen: ${makelaar.naam} ---`);
+    const { woningen, stats } = await scrapeMakelaar(makelaar);
+
     if (woningen.length > 0) {
-      const { nieuwTotaal, meldingen } = await stuurNaarWebhook(makelaar, woningen);
-      totaalNieuw += nieuwTotaal;
-      totaalMeldingen += meldingen;
+      await stuurNaarWebhook(makelaar, woningen, stats);
+    } else {
+      logWarn(`${makelaar.naam} — geen woningen gevonden, webhook overgeslagen`);
     }
+
+    allStats.push(stats);
     await new Promise(r => setTimeout(r, 3000));
   }
 
-  console.log(`\n=== Klaar: ${totaalNieuw} nieuwe woningen, ${totaalMeldingen} meldingen verstuurd ===`);
+  const totaalNieuw = allStats.reduce((s, m) => s + m.nieuw, 0);
+  const totaalMeldingen = allStats.reduce((s, m) => s + m.meldingen, 0);
+  const totaalFouten = allStats.reduce((s, m) => s + m.fouten.length, 0);
+
+  console.log(`\n=== Klaar ===`);
+  console.log(`Nieuw: ${totaalNieuw} | Meldingen: ${totaalMeldingen} | Fouten: ${totaalFouten}`);
   console.log(`Eindtijd: ${new Date().toISOString()}\n`);
+
+  // Samenvatting per makelaar in console
+  console.log('--- Samenvatting ---');
+  for (const s of allStats) {
+    const statusIcon = s.fouten.length === 0 ? '✓' : (s.paginasGelukt === 0 ? '✗' : '~');
+    console.log(`${statusIcon} ${s.naam.padEnd(30)} gevonden=${s.gevonden} nieuw=${s.nieuw} meldingen=${s.meldingen}${s.fouten.length > 0 ? ` FOUTEN: ${s.fouten.join('; ')}` : ''}`);
+  }
+
+  schrijfJobSummary(runStart, allStats);
 }
 
-main().catch(err => { console.error('Onverwachte fout:', err); process.exit(1); });
+main().catch(err => {
+  logError(`Onverwachte fout: ${err.message}`);
+  if (DEBUG) console.error(err.stack);
+  process.exit(1);
+});
