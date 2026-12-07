@@ -2,167 +2,174 @@
 
 const axios = require('axios');
 const cheerio = require('cheerio');
-const { normalizeProperty } = require('./normalizer');
+const { parsePriceCents } = require('./normalizer');
 const lokaalMakelaars = require('./makelaars.json');
 
 const WEBHOOK_URL = process.env.WEBHOOK_URL;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-const SOURCES_URL = process.env.SOURCES_URL;
 
 if (!WEBHOOK_URL || !WEBHOOK_SECRET) {
   console.error('WEBHOOK_URL en WEBHOOK_SECRET zijn verplicht');
   process.exit(1);
 }
 
-// Haal makelaar-lijst op uit Lovable (admin-beheerde lijst)
-// Als dat mislukt, gebruik lokale fallback uit makelaars.json
-async function getMakelaars() {
-  if (SOURCES_URL) {
-    try {
-      const res = await axios.get(SOURCES_URL, {
-        headers: { Authorization: `Bearer ${WEBHOOK_SECRET}` },
-        timeout: 10000
-      });
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        console.log(`${res.data.length} makelaars opgehaald uit Lovable`);
-        return res.data;
-      }
-    } catch (err) {
-      console.warn('Ophalen van Lovable mislukt, gebruik lokale fallback:', err.message);
-    }
-  }
-  const actief = lokaalMakelaars.filter(m => m.actief);
-  console.log(`${actief.length} makelaars uit lokaal bestand`);
-  return actief;
+function parseUrl123Wonen(href) {
+  const match = href.match(/^\/huur\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) return null;
+  const stad = decodeURIComponent(match[1]).replace(/\+/g, ' ');
+  const type = decodeURIComponent(match[2]).replace(/\+/g, ' ').replace(/-/g, ' ');
+  const straatSlug = match[3].replace(/-\d+-\d+$/, '');
+  const straat = decodeURIComponent(straatSlug).replace(/\+/g, ' ').replace(/-/g, ' ');
+  return { stad: stad.toLowerCase(), type, straat };
 }
 
-// Scrape één makelaar-pagina
 async function scrapeMakelaar(makelaar) {
   const woningen = [];
+  const gezienUrls = new Set();
+  const maxPaginas = makelaar.max_paginas || 1;
 
-  try {
-    const res = await axios.get(makelaar.aanbod_url || makelaar.url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; HuurwoningenBot/1.0; +https://huurwoningen.in)',
-        'Accept-Language': 'nl-NL,nl;q=0.9'
-      },
-      timeout: 15000
-    });
+  for (let pagina = 1; pagina <= maxPaginas; pagina++) {
+    let url;
+    if (pagina === 1) {
+      url = makelaar.aanbod_url || makelaar.url;
+    } else if (makelaar.pagina_patroon) {
+      url = makelaar.pagina_patroon.replace('{pagina}', pagina);
+    } else {
+      break;
+    }
+
+    console.log(`  Pagina ${pagina}: ${url}`);
+
+    let res;
+    try {
+      res = await axios.get(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'nl-NL,nl;q=0.9',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+        },
+        timeout: 20000
+      });
+    } catch (err) {
+      console.error(`  Pagina ${pagina} mislukt: ${err.message}`);
+      break;
+    }
 
     const $ = cheerio.load(res.data);
     const sel = makelaar.selectors || {};
     const lijstSelector = sel.lijst || 'a[href]';
+    const gevondenOpPagina = new Set();
 
     $(lijstSelector).each((i, el) => {
       try {
-        // URL ophalen
-        const urlEl = sel.url ? $(el).find(sel.url) : $(el);
-        let href = urlEl.attr(sel.url_attribuut || 'href') || $(el).attr('href');
+        let href = $(el).attr('href') || '';
         if (!href) return;
+
         if (!href.startsWith('http')) {
           const base = new URL(makelaar.aanbod_url || makelaar.url);
           href = href.startsWith('/') ? `${base.origin}${href}` : `${base.origin}/${href}`;
         }
 
-        // Velden ophalen
-        const rawData = {};
-        const veldNamen = ['huurprijs', 'kamers', 'oppervlakte', 'type', 'beschikbaar'];
-        for (const veld of veldNamen) {
-          if (sel[veld]) {
-            const tekst = $(el).find(sel[veld]).first().text().trim();
-            if (tekst) rawData[veld] = tekst;
-          }
+        if (gezienUrls.has(href)) return;
+
+        if (makelaar.url_extractie) {
+          const padMatch = href.match(/\/huur\/([^/]+)\/([^/]+)\/.+-\d+-\d+/);
+          if (!padMatch) return;
         }
 
-        // Normaliseer
-        const woning = normalizeProperty(rawData, {
-          url: href,
-          stad: makelaar.stad,
-          provincie: makelaar.provincie,
-          makelaar: makelaar.naam
-        });
+        let huurprijs_cents = null;
+        if (sel.huurprijs) {
+          const prijsTekst = $(el).find(sel.huurprijs).first().text().trim();
+          if (prijsTekst) huurprijs_cents = parsePriceCents(prijsTekst);
+        }
 
-        // Sla over als geen huurprijs gevonden
-        if (!woning.huurprijs_cents) return;
+        let stad = makelaar.stad || null;
+        let straat = null;
+        let type = null;
+        if (makelaar.url_extractie) {
+          const padDeel = href.replace(/^https?:\/\/[^/]+/, '');
+          const parsed = parseUrl123Wonen(padDeel);
+          if (parsed) { stad = parsed.stad; straat = parsed.straat; type = parsed.type; }
+        }
 
+        if (!stad) return;
+
+        const afbeelding = $(el).find('img[src]').first().attr('src') || null;
+
+        const woning = { externe_url: href, stad, provincie: makelaar.provincie || undefined };
+        if (straat) woning.titel = straat.replace(/\b\w/g, l => l.toUpperCase());
+        if (type) woning.type = type;
+        if (huurprijs_cents) woning.prijs = Math.round(huurprijs_cents / 100);
+        if (afbeelding && afbeelding.startsWith('http')) woning.afbeelding = afbeelding;
+
+        gevondenOpPagina.add(href);
+        gezienUrls.add(href);
         woningen.push(woning);
-      } catch (e) {
-        // Individueel item overslaan bij fout
-      }
+      } catch (e) {}
     });
 
-    console.log(`  ${makelaar.naam}: ${woningen.length} woningen gevonden`);
-  } catch (err) {
-    console.error(`  ${makelaar.naam}: fout bij scrapen — ${err.message}`);
+    console.log(`  Pagina ${pagina}: ${gevondenOpPagina.size} woningen`);
+    if (gevondenOpPagina.size === 0) { console.log('  Geen woningen op deze pagina, stoppen'); break; }
+    if (pagina < maxPaginas) await new Promise(r => setTimeout(r, 1500));
   }
 
+  console.log(`  ${makelaar.naam}: totaal ${woningen.length} unieke woningen`);
   return woningen;
 }
 
-// Stuur woningen in batches van 100 naar de webhook
-async function stuurNaarWebhook(woningen) {
+async function stuurNaarWebhook(makelaar, woningen) {
   const BATCH = 100;
-  let verstuurd = 0;
+  let nieuwTotaal = 0;
+  let meldingen = 0;
 
   for (let i = 0; i < woningen.length; i += BATCH) {
     const batch = woningen.slice(i, i + BATCH);
     try {
-      await axios.post(WEBHOOK_URL, { woningen: batch }, {
-        headers: {
-          'Content-Type': 'application/json',
-          'x-webhook-secret': WEBHOOK_SECRET
-        },
+      const payload = { woningen: batch };
+      if (makelaar.makelaar_id) payload.makelaar_id = makelaar.makelaar_id;
+
+      const res = await axios.post(WEBHOOK_URL, payload, {
+        headers: { 'Content-Type': 'application/json', 'x-webhook-secret': WEBHOOK_SECRET },
         timeout: 30000
       });
-      verstuurd += batch.length;
-      console.log(`Webhook: ${verstuurd}/${woningen.length} woningen verstuurd`);
-    } catch (err) {
-      console.error(`Webhook fout bij batch ${i / BATCH + 1}: ${err.message}`);
-    }
 
-    // Kleine pauze tussen batches
-    if (i + BATCH < woningen.length) {
-      await new Promise(r => setTimeout(r, 1000));
+      const data = res.data || {};
+      nieuwTotaal += data.nieuw || data.properties_created || 0;
+      meldingen += data.meldingen || data.notifications_sent || 0;
+      console.log(`  Batch ${Math.floor(i / BATCH) + 1}: nieuw=${data.nieuw ?? data.properties_created ?? '?'}, meldingen=${data.meldingen ?? data.notifications_sent ?? '?'}`);
+    } catch (err) {
+      const status = err.response?.status;
+      const body = JSON.stringify(err.response?.data || {});
+      console.error(`  Webhook fout batch ${Math.floor(i / BATCH) + 1}: HTTP ${status} — ${body || err.message}`);
     }
+    if (i + BATCH < woningen.length) await new Promise(r => setTimeout(r, 1000));
   }
 
-  return verstuurd;
+  return { nieuwTotaal, meldingen };
 }
 
-// Hoofdfunctie
 async function main() {
   console.log(`\n=== Huurwoningen.in scraper gestart: ${new Date().toISOString()} ===\n`);
 
-  const makelaars = await getMakelaars();
-  if (makelaars.length === 0) {
-    console.log('Geen actieve makelaars gevonden. Klaar.');
-    return;
-  }
+  const makelaars = lokaalMakelaars.filter(m => m.actief !== false);
+  if (makelaars.length === 0) { console.log('Geen actieve makelaars in makelaars.json. Klaar.'); return; }
 
-  const alleWoningen = [];
+  let totaalNieuw = 0;
+  let totaalMeldingen = 0;
 
   for (const makelaar of makelaars) {
-    console.log(`Scrapen: ${makelaar.naam} (${makelaar.aanbod_url || makelaar.url})`);
+    console.log(`\nScrapen: ${makelaar.naam}`);
     const woningen = await scrapeMakelaar(makelaar);
-    alleWoningen.push(...woningen);
-
-    // Pauze tussen makelaars om niet geblokkeerd te worden
-    await new Promise(r => setTimeout(r, 2000));
+    if (woningen.length > 0) {
+      const { nieuwTotaal, meldingen } = await stuurNaarWebhook(makelaar, woningen);
+      totaalNieuw += nieuwTotaal;
+      totaalMeldingen += meldingen;
+    }
+    await new Promise(r => setTimeout(r, 3000));
   }
 
-  console.log(`\nTotaal gevonden: ${alleWoningen.length} woningen`);
-
-  if (alleWoningen.length > 0) {
-    const verstuurd = await stuurNaarWebhook(alleWoningen);
-    console.log(`\nKlaar: ${verstuurd} woningen verstuurd naar webhook`);
-  } else {
-    console.log('\nNiets te versturen.');
-  }
-
-  console.log(`\n=== Scraper klaar: ${new Date().toISOString()} ===\n`);
+  console.log(`\n=== Klaar: ${totaalNieuw} nieuwe woningen, ${totaalMeldingen} meldingen verstuurd ===`);
+  console.log(`Eindtijd: ${new Date().toISOString()}\n`);
 }
 
-main().catch(err => {
-  console.error('Onverwachte fout:', err);
-  process.exit(1);
-});
+main().catch(err => { console.error('Onverwachte fout:', err); process.exit(1); });
