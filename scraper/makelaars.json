@@ -121,6 +121,19 @@
     }
   },
   {
+    "naam": "NMG Wonen",
+    "makelaar_id": "d4c2a1b7-3e8f-4a9d-b6c5-7e2f1a3d8c9b",
+    "aanbod_url": "https://nmgwonen.nl/en/huur/",
+    "pagina_patroon": "https://nmgwonen.nl/en/huur/page/{pagina}/",
+    "max_paginas": 15,
+    "actief": true,
+    "stad_uit_url_regex": "/en/woning/(nijmegen|s-hertogenbosch|tilburg|utrecht|arnhem|apeldoorn|breda|almere|delft|zwolle|deventer|dordrecht|rotterdam|amsterdam|den-haag|haarlem|amersfoort|maastricht|eindhoven|groningen|leeuwarden|enschede|hengelo|alkmaar|emmen|lelystad|helmond|hoogeveen|gouda|hilversum|almelo|capelle-aan-den-ijssel|alphen-aan-den-rijn)-",
+    "selectors": {
+      "lijst": "a[href*='/en/woning/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs'], [class*='huur']"
+    }
+  },
+  {
     "naam": "BV Wonen",
     "makelaar_id": "be993a28-9fa6-43a3-a08e-0abfe3794cc7",
     "aanbod_url": "https://www.bvwonen.nl/aanbod/huurwoningen",
