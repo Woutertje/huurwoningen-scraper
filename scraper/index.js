@@ -582,6 +582,43 @@ async function main() {
   }
 
   schrijfJobSummary(runStart, allStats);
+  await stuurRunSummary(runStart, allStats);
+}
+
+// --- Stuur run-samenvatting naar Lovable webhook ---
+async function stuurRunSummary(runStart, allStats) {
+  const runId = `run-${runStart}`;
+  const payload = {
+    type: 'run_summary',
+    run_id: runId,
+    started_at: new Date(runStart).toISOString(),
+    finished_at: new Date().toISOString(),
+    debug: DEBUG,
+    proxy: !!PROXY_URL,
+    makelaars: allStats.map(s => ({
+      naam: s.naam,
+      makelaar_id: s.makelaar_id || null,
+      paginas_geprobeerd: s.paginasGeprobeerd,
+      paginas_gelukt: s.paginasGelukt,
+      gevonden: s.gevonden,
+      nieuw: s.nieuw,
+      meldingen: s.meldingen,
+      webhook_fouten: s.webhookFouten,
+      fouten: s.fouten,
+    })),
+  };
+
+  try {
+    logInfo(`Run summary versturen (run_id: ${runId})...`);
+    await axios.post(WEBHOOK_URL, payload, {
+      headers: { 'Content-Type': 'application/json', 'x-webhook-secret': WEBHOOK_SECRET },
+      timeout: 15000,
+    });
+    logInfo('Run summary verstuurd');
+  } catch (err) {
+    const status = err.response?.status;
+    logWarn(`Run summary mislukt: HTTP ${status ?? err.message} — logs alleen in GitHub Actions`);
+  }
 }
 
 main().catch(err => {
