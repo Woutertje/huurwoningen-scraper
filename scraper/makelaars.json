@@ -97,13 +97,27 @@
   {
     "naam": "Schep Vastgoedmanagers",
     "makelaar_id": "f09c46ef-98b8-4d87-a14d-2f3b77001285",
-    "aanbod_url": "https://schepvastgoed.nl/huur/woningen/",
-    "pagina_patroon": "https://schepvastgoed.nl/huur/woningen/?page={pagina}",
+    "aanbod_url": "https://zoeken.schepvastgoedmanagers.nl/huur/woningen",
+    "pagina_patroon": "https://zoeken.schepvastgoedmanagers.nl/huur/woningen?page={pagina}",
     "max_paginas": 11,
-    "actief": true,
+    "actief": false,
+    "_opmerking": "Website vernieuwd naar zoeken.schepvastgoedmanagers.nl — JS-rendered, niet meer scrapeable. TODO: zoek JSON API",
     "selectors": {
-      "lijst": "a[href*='/huur/woningen/'][href*='/woning-'], a[href*='/huur/woningen/'][href*='-huur']",
+      "lijst": "a[href*='/huur/woningen/']",
       "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "MVA Makelaars Amsterdam",
+    "makelaar_id": "a3f7c2d1-8b4e-4f9a-b2c5-6d3e1a8f4b7c",
+    "aanbod_url": "https://mva.nl/en/locaties/huur/woningen/amsterdam",
+    "pagina_patroon": "https://mva.nl/en/locaties/huur/woningen/amsterdam?page={pagina}",
+    "max_paginas": 20,
+    "actief": true,
+    "stad": "amsterdam",
+    "selectors": {
+      "lijst": "a[href*='/en/rent/properties/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs'], [class*='huur']"
     }
   },
   {
