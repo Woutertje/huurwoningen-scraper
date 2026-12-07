@@ -57,8 +57,229 @@ function parseUrl123Wonen(href) {
   return { stad: stad.toLowerCase(), type, straat };
 }
 
+// --- Interhouse: WordPress AJAX POST ---
+async function scrapeAjaxPost(makelaar) {
+  const woningen = [];
+  const gezienUrls = new Set();
+  const maxPaginas = makelaar.max_paginas || 1;
+  const stats = {
+    naam: makelaar.naam,
+    makelaar_id: makelaar.makelaar_id,
+    paginasGeprobeerd: 0,
+    paginasGelukt: 0,
+    gevonden: 0,
+    dubbelen: 0,
+    nieuw: 0,
+    meldingen: 0,
+    webhookFouten: 0,
+    fouten: [],
+  };
+
+  for (let pagina = 1; pagina <= maxPaginas; pagina++) {
+    const query = (makelaar.ajax_query_patroon || '?paging={pagina}').replace('{pagina}', pagina);
+    const postBody = `action=${encodeURIComponent(makelaar.ajax_action)}&query=${encodeURIComponent(query)}`;
+
+    stats.paginasGeprobeerd++;
+    logInfo(`${makelaar.naam} — AJAX pagina ${pagina}: ${makelaar.ajax_url}`);
+
+    let res;
+    try {
+      res = await axios.post(makelaar.ajax_url, postBody, {
+        ...axiosConfig,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'text/html,*/*',
+          'Referer': 'https://interhouse.nl/aanbod/',
+          'Origin': 'https://interhouse.nl',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        timeout: 20000,
+      });
+      stats.paginasGelukt++;
+    } catch (err) {
+      const status = err.response?.status;
+      const msg = status ? `HTTP ${status}` : err.message;
+      logError(`${makelaar.naam} — AJAX pagina ${pagina} mislukt: ${msg}`);
+      stats.fouten.push(`Pagina ${pagina}: ${msg}`);
+      break;
+    }
+
+    const $ = cheerio.load(res.data);
+    const sel = makelaar.selectors || {};
+    const lijstSelector = sel.lijst || 'a[href]';
+    const gevondenOpPagina = new Set();
+    const dubbelen = new Set();
+
+    $(lijstSelector).each((i, el) => {
+      try {
+        let href = $(el).attr('href') || '';
+        if (!href) return;
+        if (!href.startsWith('http')) {
+          href = `https://interhouse.nl${href}`;
+        }
+        if (gezienUrls.has(href)) { dubbelen.add(href); return; }
+
+        let huurprijs_cents = null;
+        if (sel.huurprijs) {
+          const prijsTekst = $(el).find(sel.huurprijs).first().text().trim();
+          if (prijsTekst) huurprijs_cents = parsePriceCents(prijsTekst);
+        }
+
+        const afbeelding = $(el).find('img[src]').first().attr('src') || null;
+        const woning = { externe_url: href, stad: 'onbekend' };
+        if (huurprijs_cents) woning.prijs = Math.round(huurprijs_cents / 100);
+        if (afbeelding && afbeelding.startsWith('http')) woning.afbeelding = afbeelding;
+
+        gevondenOpPagina.add(href);
+        gezienUrls.add(href);
+        woningen.push(woning);
+      } catch (e) {
+        logWarn(`${makelaar.naam} — fout bij verwerken element: ${e.message}`);
+      }
+    });
+
+    const aantalOpPagina = gevondenOpPagina.size;
+    stats.gevonden += aantalOpPagina;
+    stats.dubbelen += dubbelen.size;
+
+    logInfo(`${makelaar.naam} — AJAX pagina ${pagina}: ${aantalOpPagina} woningen gevonden`);
+
+    if (DEBUG) {
+      logDebug(`${makelaar.naam} — HTML snippet (eerste 1000 tekens):\n${(res.data || '').substring(0, 1000)}`);
+    }
+
+    if (aantalOpPagina === 0) {
+      logInfo(`${makelaar.naam} — geen woningen op AJAX pagina ${pagina}, stoppen`);
+      break;
+    }
+
+    if (pagina < maxPaginas) await new Promise(r => setTimeout(r, 1500));
+  }
+
+  logInfo(`${makelaar.naam} — totaal ${woningen.length} unieke woningen`);
+  return { woningen, stats };
+}
+
+// --- Domica: JSON REST API ---
+async function scrapeDomicaApi(makelaar) {
+  const woningen = [];
+  const gezienUrls = new Set();
+  const stats = {
+    naam: makelaar.naam,
+    makelaar_id: makelaar.makelaar_id,
+    paginasGeprobeerd: 0,
+    paginasGelukt: 0,
+    gevonden: 0,
+    dubbelen: 0,
+    nieuw: 0,
+    meldingen: 0,
+    webhookFouten: 0,
+    fouten: [],
+  };
+
+  const DOMICA_QUERY = "(filters:!((field:division,operator:eq,value:property),(field:tmp_label,operator:NIN,value:!('*')),(field:tmp_forrent,operator:EQ,value:'1'),(field:tmp_city,operator:NE,value:'*'),(field:tmp_streetAddress,operator:NE,value:'*'),(field:tmp_property_type_1,operator:NE,value:'*'),(field:tmp_num_bedrooms,operator:GTE,value:'0'),(field:tmp_interior,operator:NE,value:'*'),(field:tmp_surface,operator:GTE,value:'0'),(field:tmp_price,operator:GTE,value:'0'),(field:tmp_price,operator:GTE,value:'0'),(field:po-api,operator:NE,value:'*')))";
+  const PAGE_SIZE = 100;
+  const MAX_PAGES = 10;
+
+  function slugify(str) {
+    return (str || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+  }
+
+  for (let pageNumber = 0; pageNumber < MAX_PAGES; pageNumber++) {
+    const params = new URLSearchParams({
+      pageSize: PAGE_SIZE,
+      pageNumber: pageNumber,
+      query: DOMICA_QUERY,
+      language: 'DUTCH',
+    });
+    const url = `${makelaar.api_base}?${params.toString()}`;
+
+    stats.paginasGeprobeerd++;
+    logInfo(`${makelaar.naam} — API pagina ${pageNumber}: ${makelaar.api_base}`);
+
+    let res;
+    try {
+      res = await axios.get(url, {
+        ...axiosConfig,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'application/json',
+          'Referer': 'https://www.domica.nl/',
+        },
+        timeout: 20000,
+      });
+      stats.paginasGelukt++;
+    } catch (err) {
+      const status = err.response?.status;
+      const msg = status ? `HTTP ${status}` : err.message;
+      logError(`${makelaar.naam} — API pagina ${pageNumber} mislukt: ${msg}`);
+      stats.fouten.push(`API pagina ${pageNumber}: ${msg}`);
+      break;
+    }
+
+    const data = res.data;
+    const items = Array.isArray(data?.values) ? data.values : [];
+    logInfo(`${makelaar.naam} — API pagina ${pageNumber}: ${items.length} items ontvangen`);
+
+    if (items.length === 0) {
+      logInfo(`${makelaar.naam} — geen items meer, stoppen`);
+      break;
+    }
+
+    let aantalOpPagina = 0;
+    for (const item of items) {
+      try {
+        const d = item.data || item;
+        const id = d.id || d.tmp_id;
+        if (!id) continue;
+
+        const city = slugify(d.locality?.city || d.tmp_city || '');
+        const street = slugify(d.locality?.street || d.tmp_streetAddress || '');
+        const slug = [city, street, id].filter(Boolean).join('-');
+        const href = `https://www.domica.nl/woning/${slug}`;
+
+        if (gezienUrls.has(href)) { stats.dubbelen++; continue; }
+        gezienUrls.add(href);
+
+        const stad = (d.locality?.city || d.tmp_city || 'onbekend').toLowerCase();
+        const prijs = d.price || d.tmp_price || null;
+        const foto = d.photo_big || (d.photos_big && d.photos_big[0]?.url) || null;
+
+        const woning = { externe_url: href, stad };
+        if (prijs) woning.prijs = Math.round(prijs);
+        if (foto) woning.afbeelding = foto;
+        if (d.locality?.street) woning.titel = d.locality.street;
+        if (d.surface) woning.oppervlakte = d.surface;
+
+        woningen.push(woning);
+        aantalOpPagina++;
+      } catch (e) {
+        logWarn(`${makelaar.naam} — fout bij verwerken item: ${e.message}`);
+      }
+    }
+
+    stats.gevonden += aantalOpPagina;
+    logInfo(`${makelaar.naam} — ${aantalOpPagina} nieuwe woningen verwerkt`);
+
+    // Minder dan een volledige pagina → laatste pagina
+    if (items.length < PAGE_SIZE) {
+      logInfo(`${makelaar.naam} — laatste pagina bereikt (${items.length} < ${PAGE_SIZE})`);
+      break;
+    }
+
+    await new Promise(r => setTimeout(r, 1000));
+  }
+
+  logInfo(`${makelaar.naam} — totaal ${woningen.length} unieke woningen`);
+  return { woningen, stats };
+}
+
 // --- Scrape een makelaar ---
 async function scrapeMakelaar(makelaar) {
+  if (makelaar.methode === 'ajax_post') return scrapeAjaxPost(makelaar);
+  if (makelaar.methode === 'domica_api') return scrapeDomicaApi(makelaar);
+
   const woningen = [];
   const gezienUrls = new Set();
   const maxPaginas = makelaar.max_paginas || 1;

@@ -64,8 +64,10 @@
   {
     "naam": "Interhouse Verhuurmakelaars",
     "makelaar_id": "ffe01366-8b53-44b6-a02a-a85c2e360d05",
-    "aanbod_url": "https://interhouse.nl/aanbod/?offer=huur&number_of_results=18&sort=date-desc&display=grid&paging=1",
-    "pagina_patroon": "https://interhouse.nl/aanbod/?offer=huur&number_of_results=18&sort=date-desc&display=grid&paging={pagina}",
+    "methode": "ajax_post",
+    "ajax_url": "https://interhouse.nl/wp-admin/admin-ajax.php",
+    "ajax_action": "building_results_action",
+    "ajax_query_patroon": "?offer=huur&number_of_results=18&sort=date-desc&display=grid&paging={pagina}&language=nl_NL",
     "max_paginas": 10,
     "actief": true,
     "selectors": {
@@ -76,14 +78,10 @@
   {
     "naam": "Domica",
     "makelaar_id": "579d0ed4-2bc1-4680-88b4-8479ac5665aa",
+    "methode": "domica_api",
+    "api_base": "https://www.domica.nl/rts/collections/public/3d202c54/runtime/collection/EAZLEE/query-data",
     "aanbod_url": "https://www.domica.nl/woningaanbod?offer=rent",
-    "pagina_patroon": "https://www.domica.nl/woningaanbod?offer=rent&page={pagina}",
-    "max_paginas": 10,
-    "actief": true,
-    "selectors": {
-      "lijst": "a[href*='/woning/']",
-      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
-    }
+    "actief": true
   },
   {
     "naam": "HouseHunting",
