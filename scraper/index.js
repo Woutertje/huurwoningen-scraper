@@ -92,7 +92,17 @@ async function scrapeMakelaar(makelaar) {
           if (parsed) { stad = parsed.stad; straat = parsed.straat; type = parsed.type; }
         }
 
-        if (!stad) return;
+        if (!stad && makelaar.stad_uit_url_regex) {
+          try {
+            const stadRegex = new RegExp(makelaar.stad_uit_url_regex);
+            const stadMatch = href.match(stadRegex);
+            if (stadMatch && stadMatch[1]) {
+              stad = decodeURIComponent(stadMatch[1]).replace(/-/g, ' ').toLowerCase();
+            }
+          } catch (e) {}
+        }
+
+        stad = stad || 'onbekend';
 
         const afbeelding = $(el).find('img[src]').first().attr('src') || null;
 

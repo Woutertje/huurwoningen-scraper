@@ -11,5 +11,101 @@
       "lijst": "a[href*='/huur/']",
       "huurprijs": ".price, .huurprijs, [class*='price'], [class*='Price'], .amount"
     }
+  },
+  {
+    "naam": "Rotsvast",
+    "makelaar_id": "70d4b546-5f86-4114-8665-d6a1c4a3d4e6",
+    "aanbod_url": "https://www.rotsvast.nl/huren/",
+    "pagina_patroon": "https://www.rotsvast.nl/huren/page/{pagina}/",
+    "max_paginas": 5,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/huren/'][href*='-h']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "vb&t Verhuurmakelaars",
+    "makelaar_id": "acfa5ff5-f7a2-43c6-a766-943f28cdd60d",
+    "aanbod_url": "https://vbtverhuurmakelaars.nl/en/woningen/1",
+    "pagina_patroon": "https://vbtverhuurmakelaars.nl/en/woningen/{pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/en/woning/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "MVGM Wonen (ikwilhuren.nu)",
+    "makelaar_id": "5d352005-f94e-40a4-9a87-6cdcdd36aeea",
+    "aanbod_url": "https://ikwilhuren.nu/aanbod/",
+    "pagina_patroon": "https://ikwilhuren.nu/aanbod/?page={pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/object/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "Vastgoed Nederland",
+    "makelaar_id": "15e0ab55-3ae1-4314-bf32-c7f49a2924ec",
+    "aanbod_url": "https://www.vastgoednederland.nl/huurwoningen",
+    "pagina_patroon": "https://www.vastgoednederland.nl/huurwoningen?p={pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "stad_uit_url_regex": "/huurwoningen/([^/]+)/woning-",
+    "selectors": {
+      "lijst": "a[href*='/huurwoningen/'][href*='/woning-']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "Interhouse Verhuurmakelaars",
+    "makelaar_id": "ffe01366-8b53-44b6-a02a-a85c2e360d05",
+    "aanbod_url": "https://interhouse.nl/aanbod/?offer=huur&number_of_results=18&sort=date-desc&display=grid&paging=1",
+    "pagina_patroon": "https://interhouse.nl/aanbod/?offer=huur&number_of_results=18&sort=date-desc&display=grid&paging={pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/vastgoed/huur/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "Domica",
+    "makelaar_id": "579d0ed4-2bc1-4680-88b4-8479ac5665aa",
+    "aanbod_url": "https://www.domica.nl/woningaanbod?offer=rent",
+    "pagina_patroon": "https://www.domica.nl/woningaanbod?offer=rent&page={pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/woning/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "HouseHunting",
+    "makelaar_id": "1c5c40ed-47d6-4612-b7cd-b040ecb7cd5a",
+    "aanbod_url": "https://househunting.nl/woningaanbod/",
+    "max_paginas": 1,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/woningaanbod/'][href*='-']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
+  },
+  {
+    "naam": "Schep Vastgoedmanagers",
+    "makelaar_id": "f09c46ef-98b8-4d87-a14d-2f3b77001285",
+    "aanbod_url": "https://schepvastgoed.nl/huur/woningen/",
+    "pagina_patroon": "https://schepvastgoed.nl/huur/woningen/?page={pagina}",
+    "max_paginas": 11,
+    "actief": true,
+    "selectors": {
+      "lijst": "a[href*='/huur/woningen/'][href*='/woning-'], a[href*='/huur/woningen/'][href*='-huur']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
   }
 ]
