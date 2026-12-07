@@ -1,21 +1,32 @@
-name: Dagelijkse scraper
+name: Huurwoningen Scraper
+
 on:
   schedule:
-    - cron: '0 5 * * *'
-  workflow_dispatch:
+    # Elk uur op minuut 17 (spreiding t.o.v. andere jobs op het volle uur)
+    - cron: "17 * * * *"
+  workflow_dispatch:  # Handmatig starten via GitHub Actions tab
+
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Node.js instellen
+        uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - run: npm install
+          node-version: "20"
+
+      - name: Dependencies installeren
+        run: npm install
         working-directory: scraper
-      - run: node index.js
-        working-directory: scraper
+
+      - name: Scraper uitvoeren
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          SOURCES_URL: ${{ secrets.SOURCES_URL }}
+        run: node index.js
+        working-directory: scraper
