@@ -1,7 +1,5 @@
 [
   {
-[
-  {
     "naam": "123Wonen",
     "makelaar_id": "19bdf513-a765-4e27-9027-81c737750d8c",
     "aanbod_url": "https://www.123wonen.nl/huurwoningen/sort/newest",
@@ -12,21 +10,6 @@
     "selectors": {
       "lijst": "a[href*='/huur/']",
       "huurprijs": ".price, .huurprijs, [class*='price'], [class*='Price'], .amount"
-    }
-  }
-]
-    "aanbod_url": "https://www.voorbeeldmakelaar.nl/huurwoningen",
-    "stad": "Groningen",
-    "provincie": "Groningen",
-    "actief": false,
-    "selectors": {
-      "lijst": ".property-item, .woning-item, article.listing",
-      "url": "a",
-      "url_attribuut": "href",
-      "huurprijs": ".price, .huurprijs, [class*='price']",
-      "kamers": ".rooms, .kamers, [class*='room']",
-      "oppervlakte": ".size, .oppervlakte, [class*='size']",
-      "type": ".type, .woning-type"
     }
   }
 ]
