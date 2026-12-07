@@ -1,6 +1,20 @@
 [
   {
-    "naam": "Voorbeeld Makelaars Groningen",
+[
+  {
+    "naam": "123Wonen",
+    "makelaar_id": "19bdf513-a765-4e27-9027-81c737750d8c",
+    "aanbod_url": "https://www.123wonen.nl/huurwoningen/sort/newest",
+    "pagina_patroon": "https://www.123wonen.nl/huurwoningen/sort/newest/page/{pagina}",
+    "max_paginas": 10,
+    "actief": true,
+    "url_extractie": true,
+    "selectors": {
+      "lijst": "a[href*='/huur/']",
+      "huurprijs": ".price, .huurprijs, [class*='price'], [class*='Price'], .amount"
+    }
+  }
+]
     "aanbod_url": "https://www.voorbeeldmakelaar.nl/huurwoningen",
     "stad": "Groningen",
     "provincie": "Groningen",
