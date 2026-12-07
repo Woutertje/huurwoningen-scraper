@@ -127,7 +127,15 @@ async function scrapeAjaxPost(makelaar) {
         }
 
         const afbeelding = $(el).find('img[src]').first().attr('src') || null;
-        const woning = { externe_url: href, stad: 'onbekend' };
+
+        // Stad extraheren uit Interhouse URL: /vastgoed/huur/{stad}/{straat}/
+        let stad = 'onbekend';
+        const stadMatch = href.match(/\/vastgoed\/huur\/([^/]+)\//);
+        if (stadMatch && stadMatch[1]) {
+          stad = decodeURIComponent(stadMatch[1]).replace(/-/g, ' ').toLowerCase();
+        }
+
+        const woning = { externe_url: href, stad };
         if (huurprijs_cents) woning.prijs = Math.round(huurprijs_cents / 100);
         if (afbeelding && afbeelding.startsWith('http')) woning.afbeelding = afbeelding;
 
