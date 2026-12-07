@@ -107,5 +107,18 @@
       "lijst": "a[href*='/huur/woningen/'][href*='/woning-'], a[href*='/huur/woningen/'][href*='-huur']",
       "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
     }
+  },
+  {
+    "naam": "BV Wonen",
+    "makelaar_id": "be993a28-9fa6-43a3-a08e-0abfe3794cc7",
+    "aanbod_url": "https://www.bvwonen.nl/aanbod/huurwoningen",
+    "pagina_patroon": "https://www.bvwonen.nl/aanbod/huurwoningen?offset_62={pagina}&",
+    "max_paginas": 20,
+    "actief": true,
+    "stad_uit_url_regex": "/aanbod/object/([^/]+)/",
+    "selectors": {
+      "lijst": "a[href*='/aanbod/object/']",
+      "huurprijs": "[class*='price'], [class*='Price'], [class*='prijs']"
+    }
   }
 ]
